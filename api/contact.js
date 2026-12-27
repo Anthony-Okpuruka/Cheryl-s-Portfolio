@@ -1,24 +1,12 @@
 import crypto from 'node:crypto';
 
-interface ApiRequest {
-  method?: string;
-  body?: unknown;
-  headers: Record<string, string | string[] | undefined>;
-  socket?: { remoteAddress?: string };
-}
-
-interface ApiResponse {
-  setHeader(name: string, value: string): void;
-  status(code: number): ApiResponse;
-  json(payload: unknown): void;
-}
-
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
 const RATE_LIMIT_MAX = 5;
-const rateBuckets = new Map<string, number[]>();
+const MAX_BODY_BYTES = 16 * 1024;
+const rateBuckets = new Map();
 
-function isRateLimited(ip: string): boolean {
+function isRateLimited(ip) {
   const now = Date.now();
   const timestamps = (rateBuckets.get(ip) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
   if (timestamps.length >= RATE_LIMIT_MAX) {
@@ -30,31 +18,88 @@ function isRateLimited(ip: string): boolean {
   return false;
 }
 
-function sanitizeSingleLine(value: string): string {
+function sanitizeSingleLine(value) {
   return value.replace(/[\r\n]+/g, ' ').trim();
 }
 
-function getClientIp(req: ApiRequest): string {
-  const forwarded = req.headers['x-forwarded-for'];
+function getClientIp(req) {
+  const forwarded = req.headers?.['x-forwarded-for'];
   if (typeof forwarded === 'string' && forwarded.trim()) {
     return forwarded.split(',')[0].trim();
   }
   if (Array.isArray(forwarded) && forwarded[0]) {
-    return forwarded[0].trim();
+    return String(forwarded[0]).trim();
   }
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+async function parseJsonBody(req) {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
+
+  if (typeof req.body === 'string') {
+    if (Buffer.byteLength(req.body, 'utf8') > MAX_BODY_BYTES) return null;
+    try {
+      const parsed = JSON.parse(req.body);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (Buffer.isBuffer(req.body)) {
+    if (req.body.length > MAX_BODY_BYTES) return null;
+    try {
+      const parsed = JSON.parse(req.body.toString('utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Fallback: read stream directly if Vercel did not pre-parse req.body
+  if (typeof req[Symbol.asyncIterator] === 'function') {
+    const chunks = [];
+    let totalBytes = 0;
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > MAX_BODY_BYTES) return null;
+      chunks.push(buf);
+    }
+    if (chunks.length === 0) return null;
+    try {
+      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function sendJson(res, statusCode, payload) {
+  if (typeof res.status === 'function' && typeof res.json === 'function') {
+    res.status(statusCode).json(payload);
+    return;
+  }
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false, error: 'Method not allowed.' });
+    sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
     return;
   }
 
   const clientIp = getClientIp(req);
   if (isRateLimited(clientIp)) {
-    res.status(429).json({
+    sendJson(res, 429, {
       ok: false,
       error:
         'Too many enquiries submitted recently. Please wait a few minutes or email Cheryl directly.',
@@ -62,28 +107,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
-  let parsedBody: Record<string, unknown> | null = null;
-  if (typeof req.body === 'string') {
-    try {
-      const parsed = JSON.parse(req.body);
-      if (parsed && typeof parsed === 'object') {
-        parsedBody = parsed as Record<string, unknown>;
-      }
-    } catch {
-      parsedBody = null;
-    }
-  } else if (req.body && typeof req.body === 'object') {
-    parsedBody = req.body as Record<string, unknown>;
-  }
-
+  const parsedBody = await parseJsonBody(req);
   if (!parsedBody) {
-    res.status(400).json({ ok: false, error: 'Invalid request payload.' });
+    sendJson(res, 400, { ok: false, error: 'Invalid request payload.' });
     return;
   }
 
   // Honeypot rejection for automated submissions
   if (typeof parsedBody.website === 'string' && parsedBody.website.trim().length > 0) {
-    res.status(400).json({ ok: false, error: 'Submission could not be verified.' });
+    sendJson(res, 400, { ok: false, error: 'Submission could not be verified.' });
     return;
   }
 
@@ -96,7 +128,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const message =
     typeof parsedBody.message === 'string' ? parsedBody.message.trim() : '';
 
-  const fieldErrors: Record<string, string> = {};
+  const fieldErrors = {};
   if (fullName.length < 2 || fullName.length > 120) {
     fieldErrors.fullName = 'Full name must be between 2 and 120 characters.';
   }
@@ -111,7 +143,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 
   if (Object.keys(fieldErrors).length > 0) {
-    res.status(400).json({
+    sendJson(res, 400, {
       ok: false,
       error: 'Please review the highlighted fields and try again.',
       fieldErrors,
@@ -125,10 +157,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     process.env.CONTACT_RECIPIENT_EMAIL?.trim() || 'cherylokpuruka@gmail.com';
 
   if (!apiKey || !fromEmail) {
-    res.status(503).json({
+    sendJson(res, 503, {
       ok: false,
       error:
-        'Email delivery is not yet configured on this deployment. Please email cherylokpuruka@gmail.com directly.',
+        'Email delivery is not configured on this deployment yet. Please email cherylokpuruka@gmail.com directly.',
     });
     return;
   }
@@ -160,22 +192,22 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!response.ok) {
       const errText = await response.text().catch(() => 'Unknown provider error');
       console.error('Resend API error:', response.status, errText);
-      res.status(502).json({
-        ok: false,
-        error:
-          'We could not complete email delivery right now. Please try again shortly or email cherylokpuruka@gmail.com directly.',
-      });
+      const userMessage =
+        response.status === 403
+          ? 'Email sender verification restriction: with onboarding@resend.dev, CONTACT_RECIPIENT_EMAIL must match your Resend account email (or verify a custom domain).'
+          : 'We could not complete email delivery right now. Please try again shortly or email cherylokpuruka@gmail.com directly.';
+      sendJson(res, 502, { ok: false, error: userMessage });
       return;
     }
 
-    res.status(201).json({
+    sendJson(res, 201, {
       ok: true,
       referenceId,
       deliveredVia: 'email',
     });
   } catch (error) {
     console.error('Contact serverless error:', error instanceof Error ? error.message : error);
-    res.status(502).json({
+    sendJson(res, 502, {
       ok: false,
       error:
         'We could not complete email delivery right now. Please try again shortly or email cherylokpuruka@gmail.com directly.',
