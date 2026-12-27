@@ -27,14 +27,13 @@ const OBSERVED_SECTIONS = [
 
 export default function App() {
   const [introVisible, setIntroVisible] = useState(true);
-  const [quickMode, setQuickMode] = useState(() => {
+  const [quickMode] = useState(() => {
     try {
       return window.sessionStorage.getItem(SESSION_KEY) === '1';
     } catch {
       return false;
     }
   });
-  const [introKey, setIntroKey] = useState(0);
   const [activeSection, setActiveSection] = useState('home');
 
   const handleIntroComplete = useCallback(() => {
@@ -44,13 +43,6 @@ export default function App() {
     } catch {
       // Ignore storage access restrictions in private browsing
     }
-  }, []);
-
-  const handleReplayIntro = useCallback(() => {
-    window.scrollTo({ top: 0, behavior: 'auto' });
-    setQuickMode(false);
-    setIntroKey((k) => k + 1);
-    setIntroVisible(true);
   }, []);
 
   useEffect(() => {
@@ -93,7 +85,6 @@ export default function App() {
         </a>
 
         <SuitRevealLoader
-          key={introKey}
           isVisible={introVisible}
           isQuickMode={quickMode}
           onComplete={handleIntroComplete}
@@ -114,7 +105,7 @@ export default function App() {
           <ContactSection />
         </main>
 
-        <Footer onReplayIntro={handleReplayIntro} />
+        <Footer />
       </div>
     </MotionConfig>
   );

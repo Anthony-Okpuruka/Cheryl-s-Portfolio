@@ -1,11 +1,7 @@
 import { ArrowUp } from 'lucide-react';
 import { NAV_LINKS, PROFILE } from '../data/portfolioData';
 
-interface FooterProps {
-  onReplayIntro: () => void;
-}
-
-export function Footer({ onReplayIntro }: FooterProps) {
+export function Footer() {
   const currentYear = new Date().getFullYear();
 
   const handleNavClick = (sectionId: string) => {
@@ -67,13 +63,6 @@ export function Footer({ onReplayIntro }: FooterProps) {
               LinkedIn Profile
             </a>
             <div className="mt-3 flex items-center gap-4">
-              <button
-                type="button"
-                onClick={onReplayIntro}
-                className="border border-[#FFFFFF]/18 px-3.5 py-2 text-[10px] tracking-[0.22em] uppercase text-[#C7C7C7] transition-colors hover:border-[#FFFFFF]/45 hover:text-[#FFFFFF] cursor-pointer whitespace-nowrap"
-              >
-                Replay Opening
-              </button>
               <button
                 type="button"
                 onClick={() => handleNavClick('home')}
