@@ -41,7 +41,7 @@ export const PROFILE = {
   heroIntro:
     'A law graduate with a passion for legal research, professional excellence and the evolving intersection of law and technology.',
   verticalCaption: 'LAW · RESEARCH · PROFESSIONAL DEVELOPMENT',
-  portraitPath: '/assets/aistudio/image_f3fd0523.png',
+  portraitPath: '/assets/aistudio/image_660a6438.png',
   cvPath: '/assets/aistudio/Cheryl_Okpuruka_Updated_CV_8d1f757c.pdf',
   location: 'Port Harcourt, Rivers State, Nigeria',
   email: 'cherylokpuruka@gmail.com',
